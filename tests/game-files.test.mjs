@@ -340,4 +340,24 @@ test('the natives folder is found from the folder or file list the visitor picke
     assert.equal(await fromGame.read('natives/stm/product/model/esf/esf028/000/00/esf028_000_00.mesh.230110883'), null, 'a natives folder nested deeper is not the game\'s');
     assert.deepEqual(await nativesFromFileList([listed(mesh, noise(8, 8))]).read(mesh), noise(8, 8), 'the natives folder picked itself');
     assert.throws(() => nativesFromFileList([listed('Downloads/notes.txt')]), /natives folder/);
+    // A game without a natives folder of its own: REFramework's deeper one is not taken for it.
+    assert.throws(() => nativesFromFileList([listed('Street Fighter 6/re_chunk_000.pak'), listed('Street Fighter 6/reframework/natives/x.mesh.1')]), /natives folder/);
+    assert.equal(fromGame.snapshot, true, 'a file list does not see later changes');
+});
+
+test('a mod file that can no longer be read from the natives folder falls back to the PAK', async () => {
+    // The plain folder picker keeps the file list of the moment it was used. When the mod manager
+    // uninstalls that mod later, reading its file fails; the stock file the game uses again is shown.
+    const root = 'natives/stm/product/model/esf/esf009/003', mesh = `${root}/00/esf009_003_00.mesh.230110883`;
+    const pak = { read: async path => path === mesh ? noise(8, 1) : null };
+    const stale = { kind: 'natives', snapshot: true, read: async path => { if (path === mesh) throw new Error('NotFoundError'); return null; } };
+    const result = await gatherCostumeFiles({ paks: [pak, stale], character: 'esf009', costume: '003' });
+    assert.deepEqual(result.entries[mesh], noise(8, 1));
+    assert.deepEqual(result.errors, [], 'not a game read error');
+    assert.equal(result.modErrors, 1);
+    assert.equal(result.installed, 0);
+    const live = { kind: 'natives', read: async path => path === mesh ? noise(8, 9) : null };
+    const fromMods = await gatherCostumeFiles({ paks: [pak, live], character: 'esf009', costume: '003' });
+    assert.deepEqual(fromMods.installedPaths, [mesh], 'the files read from installed mods are listed');
+    assert.equal(costumeFromPath('Hair Alternatives/natives/stm/product/model/esf/esf009/003/00/a.mesh.1')?.costume, '003');
 });
