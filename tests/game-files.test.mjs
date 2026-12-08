@@ -260,3 +260,84 @@ test('gatherer prefers later PAKs and reports unreadable files without stopping'
     await assert.rejects(gatherCostumeFiles({ paks: [], character: 'esf009', costume: '003' }), /at least one/);
     await assert.rejects(gatherCostumeFiles({ paks: [base], character: '../x', costume: '003' }), /character and costume/);
 });
+
+/** A scene file naming the given "product/model/...mesh" / "...mdf2" paths in order. */
+function sceneNaming(paths) {
+    const text = paths.join('\0') + '\0';
+    const out = new Uint8Array(16 + text.length * 2); out.set(bytes('SCN\0'));
+    for (let i = 0; i < text.length; i++) out[16 + i * 2] = text.charCodeAt(i);
+    return out;
+}
+
+test('installed mods in the natives folder replace the shared head and hair a costume borrows', async () => {
+    const { makeMdfWithTextures } = await import('./fixtures/mdf-textures.mjs');
+    const { scnPathFor } = await import('../lib/scn-costume-parts.js');
+    // Mai's Outfit 5 loads its own body but the shared head and hair of folder 000, so mods made "for
+    // C1" (glasses on the 000 head, a new 000 hair) show on Outfit 5 too.
+    const model = 'product/model/esf/esf028';
+    const body = `${model}/005/01/esf028_005_01`, head = `${model}/000/00/esf028_000_00`, hair = `${model}/000/02/esf028_000_02`;
+    const file = (base, ext) => `natives/stm/${base}${ext}`;
+    const stock = {
+        [`natives/stm/${scnPathFor('esf028', '005').replace(/^natives\/stm\//, '')}.20`]: sceneNaming([`${body}.mesh`, `${body}_v00.mdf2`, `${head}.mesh`, `${head}_v00.mdf2`, `${hair}.mesh`, `${hair}_v00.mdf2`]),
+        [file(body, '.mesh.230110883')]: noise(16, 1), [file(body, '_v00.mdf2.31')]: makeMdfWithTextures('esf_Body00', []),
+    };
+    // Fluffy hid the stock head and hair in the PAK when it installed the mods as loose files.
+    const hidden = {
+        [file(head, '.mesh.230110883')]: noise(16, 2), [file(head, '_v00.mdf2.31')]: makeMdfWithTextures('esf_Head00', []),
+        [file(hair, '.mesh.230110883')]: noise(16, 3), [file(hair, '_v00.mdf2.31')]: makeMdfWithTextures('esf_Hair00', []),
+    };
+    const askedHidden = [];
+    const pak = {
+        read: async path => stock[path] ?? null,
+        readHidden: async path => { askedHidden.push(path); return hidden[path] ?? null; },
+    };
+    // The glasses mod's material file names a texture only that mod has (and here even lacks).
+    const installed = {
+        [file(head, '.mesh.230110883')]: noise(16, 12), [file(head, '_v00.mdf2.31')]: makeMdfWithTextures('esf_Head00', [['BaseDielectricMap', 'Product/Model/esf/esf028/000/00/glasses_ALBD.tex']]),
+        [file(hair, '.mesh.230110883')]: noise(16, 13), [file(hair, '_v00.mdf2.31')]: makeMdfWithTextures('esf_Hair00', []),
+    };
+    const natives = { name: 'natives folder', kind: 'natives', read: async path => installed[path] ?? null };
+
+    const stockOnly = await gatherCostumeFiles({ paks: [pak], character: 'esf028', costume: '005' });
+    assert.deepEqual(stockOnly.entries[file(head, '.mesh.230110883')], noise(16, 2), 'without the natives folder the stock head is read');
+    assert.equal(stockOnly.hidden, 4, 'head and hair, each mesh and material file');
+    assert.equal(stockOnly.installed, 0);
+
+    askedHidden.length = 0;
+    const withMods = await gatherCostumeFiles({ paks: [pak, natives], character: 'esf028', costume: '005' });
+    assert.deepEqual(withMods.parts.map(p => p.mesh), [file(body, '.mesh.230110883'), file(head, '.mesh.230110883'), file(hair, '.mesh.230110883')]);
+    assert.deepEqual(withMods.entries[file(head, '.mesh.230110883')], noise(16, 12), 'the installed glasses head');
+    assert.deepEqual(withMods.entries[file(hair, '.mesh.230110883')], noise(16, 13), 'the installed hair');
+    assert.deepEqual(withMods.entries[file(body, '.mesh.230110883')], noise(16, 1), 'parts no mod changes stay stock');
+    assert.equal(withMods.hidden, 0);
+    assert.equal(withMods.installed, 4);
+    assert.ok(!askedHidden.some(path => /glasses_albd/.test(path)), 'a texture named by an installed mod is never taken from a hidden PAK entry');
+    assert.deepEqual(withMods.missing, ['natives/stm/product/model/esf/esf028/000/00/glasses_albd.tex']);
+});
+
+test('the natives folder is found from the folder or file list the visitor picked', async () => {
+    const { nativesFromDirectory, nativesFromFileList } = await import('../lib/game-folder.js');
+    const mesh = 'natives/stm/product/model/esf/esf028/000/02/esf028_000_02.mesh.230110883';
+    const tree = { stm: { product: { model: { esf: { esf028: { '000': { '02': { 'esf028_000_02.mesh.230110883': noise(8, 5) } } } } } } } };
+    // Chromium folder picker: the natives folder itself or the game folder that holds it.
+    for (const picked of [fakeDirectory(tree, 'natives'), fakeDirectory({ 're_chunk_000.pak': noise(4), natives: tree }, 'Street Fighter 6')]) {
+        const { source, handle } = await nativesFromDirectory(picked);
+        assert.equal(handle.name, 'natives', 'the natives folder is what gets remembered');
+        assert.equal(source.kind, 'natives');
+        assert.deepEqual(await source.read(mesh), noise(8, 5));
+    }
+    await assert.rejects(nativesFromDirectory(fakeDirectory({ 'notes.txt': noise(2) }, 'Downloads')), /natives folder/);
+
+    // Plain folder picker (Firefox, Program Files): paths start with the picked folder's name.
+    const listed = (path, data = noise(4)) => ({ name: path.split('/').pop(), size: data.length, webkitRelativePath: path, arrayBuffer: async () => data.slice().buffer });
+    const fromGame = nativesFromFileList([
+        listed('Street Fighter 6/re_chunk_000.pak'),
+        listed(`Street Fighter 6/${mesh.replace('esf028_000_02', 'ESF028_000_02')}`, noise(8, 6)),
+        listed('Street Fighter 6/reframework/natives/stm/product/model/esf/esf028/000/00/esf028_000_00.mesh.230110883', noise(8, 7)),
+    ]);
+    assert.equal(fromGame.kind, 'natives');
+    assert.deepEqual(await fromGame.read(mesh), noise(8, 6), 'found whatever its case');
+    assert.equal(await fromGame.read('natives/stm/product/model/esf/esf028/000/00/esf028_000_00.mesh.230110883'), null, 'a natives folder nested deeper is not the game\'s');
+    assert.deepEqual(await nativesFromFileList([listed(mesh, noise(8, 8))]).read(mesh), noise(8, 8), 'the natives folder picked itself');
+    assert.throws(() => nativesFromFileList([listed('Downloads/notes.txt')]), /natives folder/);
+});
