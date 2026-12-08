@@ -113,4 +113,16 @@ test('mod folders are labelled by what their names do not share', () => {
     assert.deepEqual([...modFolderLabels(['03 Original legs - Swimsuit Sakura as Ryu C2', '04 Slender legs - Swimsuit Sakura as Ryu C2']).values()], ['Original legs', 'Slender legs']);
     assert.deepEqual([...modFolderLabels(['Only One']).values()], ['Only One']);
     assert.deepEqual([...modFolderLabels(['', 'A', 'A']).keys()], ['A']);
+    // Numbered option folders ("3) ...", "(2) ...", "[1] ...") lose the number and its bracket,
+    // also beside a folder of another mod that shares no words with them.
+    assert.deepEqual([...modFolderLabels(['3) def bf dtmai', '3) def bf dtmai thicc', 'mai face glasses c1,1']).values()], ['def bf dtmai', 'def bf dtmai thicc', 'mai face glasses c1,1']);
+    assert.deepEqual([...modFolderLabels(['(1) Long', '[2] Short']).values()], ['Long', 'Short']);
+});
+
+test('the default option folder is shown first, not the one that sorts first character by character', () => {
+    const body = folder => `(Drive tech mai)/${folder}/natives/stm/product/model/esf/esf028/005/01/esf028_005_01.mesh.230110883`;
+    const paths = ['3) def bf dtmai thicc', '3) panty bf dtmai', '3) def bf dtmai', '3) def shoes dtmai'].map(body);
+    const parts = [{ mesh: 'product/model/esf/esf028/005/01/esf028_005_01.mesh', mdf: 'product/model/esf/esf028/005/01/esf028_005_01_v00.mdf2', folder: '01' }];
+    assert.deepEqual([...defaultMeshPaths(paths, { character: 'esf028', costume: '005' }, parts)], [body('3) def bf dtmai')]);
+    assert.deepEqual([...defaultMeshPaths(paths, { character: 'esf028', costume: '005' })], [body('3) def bf dtmai')]);
 });

@@ -36,8 +36,10 @@ to a server.
   component variants before export.
 - Replace an exact color throughout the active CMD.
 - See the costume in a 3D preview that follows your edits. It reads stock parts
-  and textures from your own game folder in the browser, follows model swaps
-  made through scene files, and can float or go full screen while you edit.
+  and textures from your own game files in the browser, can show the mods you
+  installed in the game's natives folder (shared heads and hair included),
+  follows model swaps made through scene files, and can float or go full
+  screen while you edit.
   Sharper textures (up to 1024 × 1024) can be turned on in its advanced settings.
   Slot Blend Rate, Roughness and Metalness can be edited from the preview and
   are shown on the model.
