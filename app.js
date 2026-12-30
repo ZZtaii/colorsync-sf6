@@ -66,10 +66,14 @@ import { parseMdfMaterialNames } from "./lib/mdf-materials.js";
 import { discoverMaterialDefaultTargets, writeMaterialDefaultColor, writeMaterialDefaultLinearColor, writeMaterialDefaultScalar } from "./lib/material-default-edits.js";
 import {
     loadDefaultMdfColorMaterials,
+    loadDefaultMdfFiles,
     mergeMdfColorMaterials,
 } from "./lib/default-mdf-materials.js";
+import { clusterPartTypes, expectedMaterialParts, planMaterialPartRepair } from "./lib/material-parts.js";
+import { hairHighlightSources, matchHairHighlights } from "./lib/hair-highlights.js";
 import {
     addCustomMaterialCluster,
+    placeMaterialClusters,
     extendMaterialClusterColorSlots,
 } from "./lib/rsz-instance-writer.js";
 import {
@@ -218,6 +222,10 @@ const state = {
     importedMod: null,
     rememberedColorLibraryFile: null,
     customMdfMaterials: [],
+    // Which costume part each colorable material belongs to (lib/material-parts.js).
+    expectedMaterialParts: expectedMaterialParts(),
+    // Highlight data of the costume's hair materials (lib/hair-highlights.js).
+    hairHighlights: new Map(),
     customMaterialMappings: [],
     materialDefaultTargets: [],
     materialDefaultBuffers: new Map(),
@@ -1696,6 +1704,64 @@ function setColorEditorPreparing(preparing) {
     }
 }
 
+/**
+ * Files every material under the costume part whose mesh uses it, and lists the ones a CMD leaves
+ * out, so an edit always reaches the model (see lib/material-parts.js). Runs after custom materials
+ * are in place. Color 1 of a mod with its own material files gets no additions for the parts those
+ * files cover: its missing materials stay read only there.
+ */
+function repairCmdMaterialParts(cmd) {
+    const expected = state.expectedMaterialParts;
+    const plan = planMaterialPartRepair(cmd.instanceParse?.parsedInstances, expected, {
+        canAdd: material => !(preservesDefaultCmdStructure(cmd) && expected.coveredParts.has(material.partType)),
+    });
+    if (!plan.moves.length && !plan.adds.length) return false;
+    // Colors that were already on in a misfiled entry start to show, so that file is a real change.
+    const activates = plan.moves.some(move => cmd.colorClusters
+        .find(cluster => cluster.instanceId === move.clusterInstanceId)?.colors.some(slot => slot.enabled));
+    const place = buffer => placeMaterialClusters({ buffer, ...inspectCmdBuffer(buffer), typeRegistry, ...plan });
+    const baseline = cmd.semanticBaselineBuffer ?? cmd.originalBuffer;
+    const unrepaired = baseline.slice(0);
+    const edited = diffBuffers(baseline, cmd.workingBuffer).length > 0;
+    const working = place(cmd.workingBuffer);
+    const repairedBaseline = edited ? place(baseline) : working.slice(0);
+    const parsed = inspectCmdBuffer(working);
+    cmd.workingBuffer = working;
+    cmd.semanticBaselineBuffer = repairedBaseline;
+    cmd.unrepairedBuffer = activates ? null : unrepaired;
+    cmd.partRepairClusterIds = new Set([
+        ...(cmd.partRepairClusterIds ?? []),
+        ...parsed.colorClusters.filter(cluster => !cmd.colorClusters.some(known => known.instanceId === cluster.instanceId))
+            .map(cluster => cluster.instanceId),
+    ]);
+    cmd.partRepairMovedIds = new Set([...(cmd.partRepairMovedIds ?? []), ...plan.moves.map(move => move.clusterInstanceId)]);
+    cmd.usrInspection = parsed.usrInspection;
+    cmd.rszInspection = parsed.rszInspection;
+    cmd.instanceParse = parsed.instanceParse;
+    // Color 1 of a mod with its own MDFs is never reordered; saved states find materials by position.
+    cmd.colorClusters = preservesDefaultCmdStructure(cmd) ? parsed.colorClusters : orderAutoInsertedMaterials(parsed.colorClusters);
+    cmd.summary = parsed.summary;
+    return true;
+}
+
+/**
+ * Bytes to export: a CMD whose only difference is the part repair goes out exactly as it came in,
+ * and edited hair colors get highlights to match (lib/hair-highlights.js).
+ */
+function cmdExportBuffer(cmd) {
+    if (cmd.unrepairedBuffer && diffBuffers(cmd.semanticBaselineBuffer, cmd.workingBuffer).length === 0) return cmd.unrepairedBuffer;
+    if (!state.hairHighlights.size) return cmd.workingBuffer;
+    const parsedInstances = cmd.instanceParse.parsedInstances;
+    return matchHairHighlights({
+        working: cmd.workingBuffer,
+        baseline: cmd.semanticBaselineBuffer ?? cmd.originalBuffer,
+        parsedInstances,
+        clusters: cmd.colorClusters,
+        partTypes: clusterPartTypes(parsedInstances),
+        sources: state.hairHighlights,
+    });
+}
+
 async function refreshDiscoveredCustomMaterials() {
     const cmdEntriesSnapshot = state.cmdEntries.slice();
     const importedModSnapshot = state.importedMod;
@@ -1715,9 +1781,11 @@ async function refreshDiscoveredCustomMaterials() {
             target,
         );
         let defaultMaterials = [];
+        let stockFiles = [];
         let fallbackWarning = "";
         try {
             defaultMaterials = await loadDefaultMdfColorMaterials(target);
+            stockFiles = await loadDefaultMdfFiles(target);
         } catch (error) {
             if (!refreshIsCurrent()) return null;
             console.warn("Could not load bundled default MDF materials:", error);
@@ -1730,8 +1798,9 @@ async function refreshDiscoveredCustomMaterials() {
             if (!refreshIsCurrent()) return null;
             const requiredCount = Math.max(...material.customizeColorIndexes, -1) + 1;
             if (!customCmdEntries.length) continue;
+            // Entries the part repair added do not count: files loaded later come without them.
             const presentEverywhere = customCmdEntries.every(cmd => (
-                cmd.colorClusters.some(cluster => cluster.name === material.name)
+                cmd.colorClusters.some(cluster => cluster.name === material.name && !cmd.partRepairClusterIds?.has(cluster.instanceId))
             ));
             const completeEverywhere = customCmdEntries.every(cmd => (
                 cmd.colorClusters.some(cluster => (
@@ -1754,7 +1823,23 @@ async function refreshDiscoveredCustomMaterials() {
             );
         }
         if (!refreshIsCurrent()) return null;
+        state.expectedMaterialParts = expectedMaterialParts({
+            modMaterials: state.materialDefaultTargets,
+            stockFiles,
+            costumeFolder: target?.costumeFolder,
+        });
+        state.hairHighlights = hairHighlightSources({
+            modMaterials: state.materialDefaultTargets,
+            stockFiles,
+            costumeFolder: target?.costumeFolder,
+        });
+        for (const cmd of state.cmdEntries) {
+            // A CMD that cannot be rebuilt stays as it is, and the others still get their materials.
+            try { repairCmdMaterialParts(cmd); }
+            catch (error) { console.warn(`Could not place every material of ${cmdDisplayName(cmd)}:`, error); }
+        }
         attachMdfFallbackColorsToCmdEntries();
+        updateExportButtons();
         state.colorClusters = state.cmdEntries[state.activeCmdIndex]?.colorClusters ?? [];
         renderColorClusters(state.colorClusters);
         renderSyncPanels();
@@ -2129,6 +2214,8 @@ function resetLoadedCmdState() {
     state.detectedCharacterName = null;
     state.detectedCostume = null;
     state.customMdfMaterials = [];
+    state.expectedMaterialParts = expectedMaterialParts();
+    state.hairHighlights = new Map();
     state.customMaterialMappings = [];
     state.materialDefaultTargets = [];
     state.materialDefaultBuffers.clear();
@@ -2431,8 +2518,10 @@ async function loadCmdsFromColorLibrary(file) {
             ...state.importedMod.cmdPaths,
             ...libraryCmdPaths,
         };
+        // Colors that were already loaded keep their export baseline, and with it any unsaved edits.
+        const alreadyLoaded = new Set(state.cmdEntries);
         await handleFiles(cmdFiles);
-        state.cmdEntries.forEach(cmd => {
+        state.cmdEntries.filter(cmd => !alreadyLoaded.has(cmd)).forEach(cmd => {
             state.importedMod.lastZipExportBuffers[cmdIdentityKey(cmd.metadata)] = cmd.workingBuffer.slice(0);
         });
         state.importedMod.externalCustomMaterialSources = resolveExternalCustomMaterialSources(
@@ -4279,7 +4368,8 @@ function validateColorStateDocument(document) {
         }
 
         const expectedSlots = editableColorStateSlots(cmd);
-        if (savedCmd.slots.length !== expectedSlots.length) {
+        const listedLater = slotsListedLater(cmd, expectedSlots, savedCmd.slots.length);
+        if (savedCmd.slots.length !== expectedSlots.length - listedLater.length) {
             throw new Error(
                 `${savedCmd.filename || identity} has a different editable material/slot structure than the loaded CMD.`,
             );
@@ -4292,7 +4382,7 @@ function validateColorStateDocument(document) {
             if (!Number.isInteger(clusterIndex) || clusterIndex < 0 || !Number.isInteger(slotIndex) || !address) {
                 throw new Error(`The color state has an invalid slot address in ${savedCmd.filename || identity}.`);
             }
-            const cluster = cmd.colorClusters[clusterIndex];
+            const cluster = clusterIndex < (listedLater[0]?.clusterIndex ?? Infinity) ? cmd.colorClusters[clusterIndex] : null;
             const slot = cluster?.colors.find(candidate => candidate.index === slotIndex);
             const targetKey = `${clusterIndex}|${address.parameter}`;
             if (!cluster || cluster.name !== material || !slot || slot.error || !slot.color || seenTargets.has(targetKey)) {
@@ -4315,6 +4405,13 @@ function validateColorStateDocument(document) {
             const baselineRgba = rgbaAtOffset(baseline, slot.color.absoluteOffset);
             const baselineEnabled = enabledAtOffset(baseline, slot.enable?.absoluteOffset, slot.enable?.byteLength);
             const changesBaseline = !rgbaEquals(baselineRgba, rgba) || baselineEnabled !== enabled;
+            // This color was saved while its material was still filed under the wrong part, where the
+            // game ignored it. The slot now edits the mod's material file, so it cannot be restored.
+            if (changesBaseline && slot.materialDefaultTargets?.length && cmd.partRepairMovedIds?.has(cluster.instanceId)) {
+                operations.skippedSlots = (operations.skippedSlots ?? 0) + 1;
+                operations.push(baselineSlotOperation(cmd, slot, savedCmd.filename || identity));
+                continue;
+            }
             if (changesBaseline && slot.materialEditBlockedReason) throw new Error(slot.materialEditBlockedReason);
             if (changesBaseline && slot.materialDefaultTargets?.length) {
                 throw new Error("This saved state enables or overwrites a slot that now uses a shared material default. Edit that default directly and save a new state.");
@@ -4322,8 +4419,20 @@ function validateColorStateDocument(document) {
             const surface = validateSavedSlotSurface(cmd, slot, savedSlot.surface, savedCmd.filename || identity);
             operations.push({ cmd, slot, rgba: rgba.slice(), enabled, surface });
         }
+        for (const { slot } of listedLater) operations.push(baselineSlotOperation(cmd, slot, savedCmd.filename || identity));
     }
     return operations;
+}
+
+/** Saved-state operation that puts a slot back to how it was loaded. */
+function baselineSlotOperation(cmd, slot, label) {
+    const baseline = cmdSemanticBaseline(cmd);
+    return {
+        cmd, slot,
+        rgba: rgbaAtOffset(baseline, slot.color.absoluteOffset),
+        enabled: enabledAtOffset(baseline, slot.enable?.absoluteOffset, slot.enable?.byteLength),
+        surface: validateSavedSlotSurface(cmd, slot, undefined, label),
+    };
 }
 
 // States saved before Blend Rate/Roughness/Metalness editing have no `surface`: those
@@ -4414,7 +4523,7 @@ function applyColorStateDocument(document) {
     renderCurrentChanges();
     renderSyncPanels();
     updateExportButtons();
-    return { commandCount: document.commands.length, slotCount: operations.length, changedSlots };
+    return { commandCount: document.commands.length, slotCount: operations.length, changedSlots, skippedSlots: operations.skippedSlots ?? 0 };
 }
 
 function validateMaterialDefaultState(document) {
@@ -4916,9 +5025,28 @@ function enabledAtOffset(buffer, offset, byteLength = 1) {
     return new Uint8Array(buffer, offset, Math.max(1, byteLength)).some(byte => byte !== 0);
 }
 
+function isUnrepairedLayout(cmd, buffer) {
+    return Boolean(cmd.partRepairClusterIds) && planMaterialPartRepair(
+        inspectCmdBuffer(buffer).instanceParse.parsedInstances, state.expectedMaterialParts,
+    ).moves.length > 0;
+}
+
+/**
+ * Slots a saved state has no entry for because its file did not list those materials yet. They are
+ * always the last ones, and they stay as loaded.
+ */
+function slotsListedLater(cmd, expectedSlots, savedCount) {
+    const extra = expectedSlots.slice(savedCount);
+    if (!extra.length || expectedSlots[savedCount - 1]?.clusterIndex === extra[0].clusterIndex) return [];
+    const parts = clusterPartTypes(cmd.instanceParse.parsedInstances);
+    const known = new Set(state.expectedMaterialParts.materials.map(material => `${material.partType}|${material.name}`));
+    return extra.every(({ cluster }) => known.has(`${parts.get(cluster.instanceId)}|${cluster.name}`)) ? extra : [];
+}
+
 function semanticChangesSince(cmd, baseline) {
     const changes = [];
-    const colorBaseline = baseline.byteLength === cmd.workingBuffer.byteLength
+    // A file from before the part repair has its slots at other offsets, even at the same length.
+    const colorBaseline = baseline.byteLength === cmd.workingBuffer.byteLength && !isUnrepairedLayout(cmd, baseline)
         ? baseline
         : (cmd.semanticBaselineBuffer ?? baseline);
     for (const cluster of cmd.colorClusters) for (const slot of cmdColorSlots(cluster)) {
@@ -4973,7 +5101,7 @@ function buildExportChangelog(changedCmds) {
 }
 
 function updateExportButtons() {
-    const hasChanges = hasMaterialDefaultEdits({ sinceExport: true }) || state.cmdEntries.some(cmd => diffBuffers(exportBaseline(cmd), cmd.workingBuffer).length > 0);
+    const hasChanges = hasMaterialDefaultEdits({ sinceExport: true }) || state.cmdEntries.some(cmd => diffBuffers(exportBaseline(cmd), cmdExportBuffer(cmd)).length > 0);
     const hasCmds = state.cmdEntries.length > 0;
     const exportsUnedited = includeUneditedColorsInput?.checked === true && Boolean(state.importedMod) && hasCmds;
     if (buildButton) buildButton.disabled = !hasChanges && !exportsUnedited;
@@ -4998,13 +5126,13 @@ async function exportModifiedCmdFiles() {
     const exported = [];
 
     for (const cmd of state.cmdEntries) {
-        const colorChanges = diffBuffers(cmd.originalBuffer, cmd.workingBuffer);
-        if (colorChanges.length === 0) continue;
-        synchronizeCmdInstanceCrcs(cmd);
-        const changes = diffBuffers(cmd.originalBuffer, cmd.workingBuffer);
+        if (diffBuffers(cmd.originalBuffer, cmdExportBuffer(cmd)).length === 0) continue;
+        if (cmdExportBuffer(cmd) !== cmd.unrepairedBuffer) synchronizeCmdInstanceCrcs(cmd);
+        const exportBuffer = cmdExportBuffer(cmd);
+        const changes = diffBuffers(cmd.originalBuffer, exportBuffer);
         const destination = await saveExportFile(
             "cmd",
-            new Uint8Array(cmd.workingBuffer),
+            new Uint8Array(exportBuffer),
             cmd.file.name,
             { replaceExisting: Boolean(replaceDuplicateExportsInput?.checked) },
         );
@@ -5076,9 +5204,10 @@ async function buildModZip({ colorsOnly = false } = {}) {
     for (const cmd of state.cmdEntries) {
         const baseline = exportBaseline(cmd);
         const semanticChanges = semanticChangesSince(cmd, baseline);
-        const changed = diffBuffers(baseline, cmd.workingBuffer).length > 0;
-        if (changed) synchronizeCmdInstanceCrcs(cmd);
-        const changes = diffBuffers(baseline, cmd.workingBuffer);
+        const changed = diffBuffers(baseline, cmdExportBuffer(cmd)).length > 0;
+        if (changed && cmdExportBuffer(cmd) !== cmd.unrepairedBuffer) synchronizeCmdInstanceCrcs(cmd);
+        const exportBuffer = cmdExportBuffer(cmd);
+        const changes = diffBuffers(baseline, exportBuffer);
 
         let paths = importedCmdPaths(cmd);
         // EX/DX palettes pulled in from SF6 Colors.zip are only exported once
@@ -5100,7 +5229,7 @@ async function buildModZip({ colorsOnly = false } = {}) {
                 + cmd.file.name);
 
         if (colorsOnly || changed || includeUnedited) {
-            paths.forEach(path => { files[path] = new Uint8Array(cmd.workingBuffer.slice(0)); });
+            paths.forEach(path => { files[path] = new Uint8Array(exportBuffer.slice(0)); });
             includedCmds.push({ cmd, paths });
             exported.push({
                 file: cmd.file.name,
@@ -6226,6 +6355,9 @@ function applyCustomMappingsToCmdEntry(cmd, mappings = state.customMaterialMappi
             cluster.name === mapping.templateName
             && cluster.colors.length >= colorCount
         ));
+        // A mapping to itself only adds slots. Without the material there is nothing to extend, and
+        // the part repair lists it afterwards.
+        if (!template && mapping.templateName === mapping.name) continue;
         if (!template) {
             throw new Error(`${cmdDisplayName(cmd)} does not contain a compatible ${mapping.templateName} template.`);
         }
@@ -6319,6 +6451,7 @@ async function addDiscoveredCustomMaterial(materialName, templateName, sourceMap
         if (!cmd.preCustomMaterialBuffer) {
             cmd.preCustomMaterialBuffer = cmd.workingBuffer.slice(0);
         }
+        if (buffer !== cmd.workingBuffer) cmd.unrepairedBuffer = null;
         cmd.workingBuffer = buffer;
         cmd.semanticBaselineBuffer = buffer.slice(0);
         cmd.usrInspection = parsed.usrInspection;
@@ -6373,6 +6506,7 @@ async function restoreColorBackup(snapshotId) {
             file: new File([bytes], target.cmd.file.name, { type: "application/octet-stream" }),
             metadata: target.cmd.metadata,
         }), restoreMappings);
+        repairCmdMaterialParts(restored);
         for (const cluster of target.cmd.colorClusters) for (const slot of cmdColorSlots(cluster)) {
             const restoredCluster = restored.colorClusters.find(candidate => candidate.instanceId === cluster.instanceId && candidate.name === cluster.name);
             const restoredSlot = restoredCluster?.colors.find(candidate => candidate.index === slot.index);
@@ -6414,17 +6548,19 @@ async function restoreColorBackup(snapshotId) {
         target.cmd.instanceParse = restored.instanceParse;
         target.cmd.colorClusters = restored.colorClusters;
         target.cmd.summary = restored.summary;
-        if (restoreMappings.length) {
-            const originalStructure = applyCustomMappingsToCmdEntry({
-                file: target.cmd.file,
-                metadata: target.cmd.metadata,
-                originalBuffer: target.cmd.originalBuffer,
-                workingBuffer: target.cmd.originalBuffer.slice(0),
-                ...inspectCmdBuffer(target.cmd.originalBuffer),
-            }, restoreMappings);
-            target.cmd.semanticBaselineBuffer = originalStructure.workingBuffer.slice(0);
-        } else {
-            delete target.cmd.semanticBaselineBuffer;
+        // The baseline needs the same structure as the restored file, whichever of them was saved
+        // before its materials were put in the right part.
+        const originalStructure = applyCustomMappingsToCmdEntry({
+            file: target.cmd.file,
+            metadata: target.cmd.metadata,
+            originalBuffer: target.cmd.originalBuffer,
+            workingBuffer: target.cmd.originalBuffer.slice(0),
+            ...inspectCmdBuffer(target.cmd.originalBuffer),
+        }, restoreMappings);
+        repairCmdMaterialParts(originalStructure);
+        for (const key of ["semanticBaselineBuffer", "unrepairedBuffer", "partRepairClusterIds", "partRepairMovedIds"]) {
+            if (originalStructure[key]) target.cmd[key] = originalStructure[key];
+            else delete target.cmd[key];
         }
         if (restored.preCustomMaterialBuffer) {
             target.cmd.preCustomMaterialBuffer = restored.preCustomMaterialBuffer;
@@ -6470,6 +6606,8 @@ async function unloadCmd(index) {
         state.importedMod = null;
         if (includeColorBackupsInput) includeColorBackupsInput.checked = colorBackupsPreference;
         state.customMdfMaterials = [];
+        state.expectedMaterialParts = expectedMaterialParts();
+        state.hairHighlights = new Map();
         state.customMaterialMappings = [];
         state.materialDefaultTargets = [];
         state.materialDefaultBuffers.clear();
@@ -9494,14 +9632,17 @@ function bindUi() {
             loadColorStateBtn.disabled = true;
             showStatus(colorStateStatus, "", `Loading “${file.name}”…`);
             const result = await loadColorStateFile(file);
-            const status = result.changedSlots ? "good" : "warn";
+            const status = result.changedSlots && !result.skippedSlots ? "good" : "warn";
+            const skipped = result.skippedSlots
+                ? ` ${result.skippedSlots} saved color${result.skippedSlots === 1 ? "" : "s"} never showed in game and ${result.skippedSlots === 1 ? "was" : "were"} left out. Pick ${result.skippedSlots === 1 ? "it" : "them"} again to use ${result.skippedSlots === 1 ? "it" : "them"}.`
+                : "";
             const detail = result.changedSlots
                 ? `Restored ${result.changedSlots} changed slot${result.changedSlots === 1 ? "" : "s"}.`
                 : "The loaded colors already match this state.";
             showTemporaryStatus(
                 colorStateStatus,
                 status,
-                `Loaded color state for ${result.commandCount} CMD file${result.commandCount === 1 ? "" : "s"}. ${detail}`,
+                `Loaded color state for ${result.commandCount} CMD file${result.commandCount === 1 ? "" : "s"}. ${detail}${skipped}`,
             );
             revealExportStatus(colorStateStatus);
         } catch (error) {
