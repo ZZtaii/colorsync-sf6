@@ -62,7 +62,7 @@ function fixture({ entries = null, palette = 1, variant = "standard", duplicateB
     const state = {
         cmdEntries: [cmd], materialDefaultTargets: [], materialDefaultBuffers: new Map(),
         customMdfMaterials: [], customMaterialMappings: [],
-        expectedMaterialParts: { materials: [], coveredParts: new Set() },
+        expectedMaterialParts: expectedMaterialParts(),
         importedMod: entries ? { entries, selectedRoot: "" } : null,
     };
     const preparation = [];

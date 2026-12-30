@@ -91,7 +91,7 @@ const mdf = (part, names, folder = "001") => ({
     materials: names.map(name => ({ name, customizeColors: [{ index: 0, cmdRgba: [188, 188, 188, 255] }] })),
 });
 const stock = [mdf("01", ["esf_Body"]), mdf("00", ["esf_Head"], "000"), mdf("02", ["esf_Hair", "esf_HairFront"])];
-const { materials } = expectedMaterialParts({ stockFiles: stock, costumeFolder: "001" });
+const expected = expectedMaterialParts({ stockFiles: stock, costumeFolder: "001" });
 const repair = (buffer, plan) => placeMaterialClusters({ buffer, ...parse(buffer), typeRegistry: registry, ...plan });
 
 test("mesh folders name the costume part, and props have none", () => {
@@ -118,7 +118,7 @@ test("hair filed under the body moves to a new hair part with its colors unchang
     // C. Viper C1 Color 1: all four hair materials sit in the body part and there is no hair part.
     const buffer = makeCmd([[BODY, [{ name: "esf_Body", on: true }, { name: "esf_Hair", rgba: [55, 0, 0, 255] }, { name: "esf_HairFront" }]], [HEAD, [{ name: "esf_Head" }]]]);
     const before = buffer.slice(0);
-    const plan = planMaterialPartRepair(parse(buffer).instanceParse.parsedInstances, materials);
+    const plan = planMaterialPartRepair(parse(buffer).instanceParse.parsedInstances, expected);
     assert.deepEqual(plan.moves.map(move => [move.name, move.partType]), [["esf_Hair", HAIR], ["esf_HairFront", HAIR]]);
     assert.deepEqual(plan.adds, []);
     const after = listing(repair(buffer, plan));
@@ -131,7 +131,7 @@ test("hair filed under the body moves to a new hair part with its colors unchang
 test("materials a CMD leaves out are added under their own part with every setting inactive", () => {
     // Ingrid C2 Color 2: the hair part lists names her model does not have.
     const buffer = makeCmd([[BODY, [{ name: "esf_Body", on: true, slots: 3 }]], [HEAD, [{ name: "esf_Head", on: true }]], [HAIR, [{ name: "esf_Old", on: true }]]]);
-    const plan = planMaterialPartRepair(parse(buffer).instanceParse.parsedInstances, materials);
+    const plan = planMaterialPartRepair(parse(buffer).instanceParse.parsedInstances, expected);
     assert.deepEqual(plan.adds.map(material => material.name), ["esf_Hair", "esf_HairFront"]);
     const result = repair(buffer, plan), after = listing(result), before = listing(buffer);
     for (const name of ["esf_Hair", "esf_HairFront"]) {
@@ -149,25 +149,38 @@ test("materials a CMD leaves out are added under their own part with every setti
     assert.ok(glows.every(id => instances[id].fields.Enable.value === false));
     const used = new Set(instances.flatMap(instance => Object.values(instance.fields ?? {}).flatMap(field => field.values ?? [field]).map(value => value.instanceId)));
     assert.ok(instances.slice(1, -1).every(instance => used.has(instance.index) || instance.typeName === ns), "no unused copies");
-    assert.deepEqual(planMaterialPartRepair(instances, materials), { moves: [], adds: [] });
+    assert.deepEqual(planMaterialPartRepair(instances, expected), { moves: [], adds: [] });
 });
 
 test("complete, prop, duplicate-name and empty CMDs are left alone", () => {
-    const plan = parts => planMaterialPartRepair(parse(makeCmd(parts)).instanceParse.parsedInstances, materials);
+    const plan = parts => planMaterialPartRepair(parse(makeCmd(parts)).instanceParse.parsedInstances, expected);
     const full = [[BODY, [{ name: "esf_Body" }]], [HEAD, [{ name: "esf_Head" }]], [HAIR, [{ name: "esf_Hair" }, { name: "esf_HairFront" }]]];
     assert.deepEqual(plan(full), { moves: [], adds: [] });
     // A prop that shares a name keeps its entry; the hair gets one of its own.
     const prop = plan([full[0], full[1], [HAIR, [{ name: "esf_HairFront" }]], [PROP, [{ name: "esf_Hair" }]]]);
     assert.deepEqual([prop.moves, prop.adds.map(material => material.name)], [[], ["esf_Hair"]]);
     // The same name used by two parts is not listed twice: edits find materials by name.
-    const shared = expectedMaterialParts({ stockFiles: [mdf("01", ["esf_Body"]), mdf("02", ["esf_Body"])], costumeFolder: "001" }).materials;
+    const shared = expectedMaterialParts({ stockFiles: [mdf("01", ["esf_Body"]), mdf("02", ["esf_Body"])], costumeFolder: "001" });
     assert.deepEqual(planMaterialPartRepair(parse(makeCmd([[BODY, [{ name: "esf_Body" }]]])).instanceParse.parsedInstances, shared), { moves: [], adds: [] });
     assert.deepEqual(plan([[BODY, []]]), { moves: [], adds: [] });
 });
 
+test("an entry is only moved out of a part that is known not to use it", () => {
+    const color = [{ index: 0, cmdRgba: [1, 2, 3, 255] }];
+    const mod = (part, name) => ({ name, sourcePath: `x/esf900_001_${part}_v00.mdf2.31`, customizeColors: color });
+    const plan = (parts, options) => planMaterialPartRepair(parse(makeCmd(parts)).instanceParse.parsedInstances, expectedMaterialParts({ costumeFolder: "001", ...options }));
+    // No stock data for this fighter: a head mod with a skin material named like the body's says nothing about the body.
+    assert.deepEqual(plan([[BODY, [{ name: "esf_Body" }]]], { modMaterials: [mod("00", "esf_Body")] }), { moves: [], adds: [] });
+    // Body and head share a name, and the mod's body file leaves that material out.
+    const files = [mdf("01", ["esf_Body", "esf_Line"]), mdf("00", ["esf_Head", "esf_Line"]), mdf("02", ["esf_Hair"])];
+    const cmd = [[BODY, [{ name: "esf_Body" }, { name: "esf_Line", on: true }]], [HEAD, [{ name: "esf_Head" }]], [HAIR, [{ name: "esf_Hair" }]]];
+    assert.deepEqual(plan(cmd, { stockFiles: files, modMaterials: [mod("01", "esf_Body")] }), { moves: [], adds: [] });
+});
+
 // The app's own functions, without its DOM (see cmd-edit-routing.test.mjs).
 const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
-const names = ["repairCmdMaterialParts", "cmdExportBuffer", "isUnrepairedLayout", "diffBuffers", "isStandardDefaultPalette", "preservesDefaultCmdStructure"];
+const names = ["repairCmdMaterialParts", "cmdExportBuffer", "isUnrepairedLayout", "diffBuffers", "isStandardDefaultPalette", "preservesDefaultCmdStructure",
+    "applyCustomMappingsToCmdEntry", "customMaterialInitialSlots", "customMaterialPaletteSlots", "customMaterialMdfDefaultSlots", "slotsListedLater", "editableColorStateSlots"];
 const functions = names.map(name => {
     const start = app.indexOf(`function ${name}(`);
     assert.ok(start >= 0, `Missing production function ${name}`);
@@ -179,9 +192,12 @@ function loadCmd(buffer, { paletteNumber = 1, modMaterials = [] } = {}) {
         const parsed = parse(input);
         return { ...parsed, colorClusters: extractSf6ColorClusters(parsed.instanceParse), summary: [] };
     };
-    const state = { expectedMaterialParts: expectedMaterialParts({ stockFiles: stock, modMaterials, costumeFolder: "001" }), materialDefaultTargets: modMaterials, hairHighlights: new Map() };
+    const state = { expectedMaterialParts: expectedMaterialParts({ stockFiles: stock, modMaterials, costumeFolder: "001" }), materialDefaultTargets: modMaterials, hairHighlights: new Map(), customMdfMaterials: [], customMaterialMappings: [] };
     const api = runInNewContext(`${functions}\n({${names.join(",")}})`, {
-        state, inspectCmdBuffer, placeMaterialClusters, planMaterialPartRepair, typeRegistry: registry, orderAutoInsertedMaterials: clusters => clusters,
+        state, inspectCmdBuffer, placeMaterialClusters, planMaterialPartRepair, typeRegistry: registry,
+        clusterPartTypes, cmdColorSlots: cluster => cluster.colors, cmdDisplayName: () => "Test",
+        // Reverses the list, so a test can see whether it was applied.
+        orderAutoInsertedMaterials: clusters => clusters.slice().reverse(),
     });
     const cmd = { originalBuffer: buffer, workingBuffer: buffer.slice(0), metadata: { variant: "standard", paletteNumber }, ...inspectCmdBuffer(buffer) };
     return { api, cmd, repaired: api.repairCmdMaterialParts(cmd) };
@@ -213,4 +229,38 @@ test("Color 1 of a mod gains missing materials only for parts the mod has no mat
     const listed = paletteNumber => Object.keys(listing(loadCmd(buffer, { paletteNumber, modMaterials }).cmd.workingBuffer)).sort();
     assert.deepEqual(listed(1), ["0:esf_Other", "1:esf_Head", "2:esf_Hair", "2:esf_HairFront"]);
     assert.deepEqual(listed(2), ["0:Mod_Body", "0:esf_Other", "1:esf_Head", "2:esf_Hair", "2:esf_HairFront"]);
+});
+
+test("Color 1 of a mod with its own material files keeps its material order", () => {
+    // Saved color states find materials by position.
+    const modMaterials = [{ name: "esf_Hair", sourcePath: "x/esf900_001_02_v00.mdf2.31", customizeColors: [{ index: 0, cmdRgba: [1, 2, 3, 255] }] }];
+    const order = paletteNumber => Array.from(loadCmd(misfiled(false), { paletteNumber, modMaterials }).cmd.colorClusters, cluster => cluster.name);
+    assert.deepEqual(order(1), ["esf_Body", "esf_Hair", "esf_HairFront", "esf_Head"]);
+    assert.deepEqual(order(2), ["esf_Head", "esf_HairFront", "esf_Hair", "esf_Body"]);
+});
+
+test("a slot mapping for a material this CMD lacks is skipped, any other missing template is an error", () => {
+    // One color has the material and gets extra slots; a color loaded later may not have it at all.
+    const { api, cmd } = loadCmd(makeCmd([[BODY, [{ name: "esf_Body" }]]]), { paletteNumber: 2 });
+    const mapping = (name, templateName) => [{ name, templateName, customizeColorIndexes: [0, 1] }];
+    const before = cmd.workingBuffer.slice(0);
+    api.applyCustomMappingsToCmdEntry(cmd, mapping("esf_Other", "esf_Other"));
+    assert.deepEqual(cmd.workingBuffer, before);
+    assert.throws(() => api.applyCustomMappingsToCmdEntry(cmd, mapping("esf_Other", "esf_Gone")), /compatible esf_Gone template/);
+});
+
+test("saved states may lack only whole, known materials at the end of the list", () => {
+    const complete = parts => {
+        const { api, cmd } = loadCmd(makeCmd(parts), { paletteNumber: 2 });
+        cmd.colorClusters = Array.from(cmd.colorClusters).sort((a, b) => a.instanceId - b.instanceId);
+        return { slots: api.editableColorStateSlots(cmd), later: count => Array.from(api.slotsListedLater(cmd, api.editableColorStateSlots(cmd), count), entry => entry.cluster.name) };
+    };
+    // The materials came with the file here, as in a re-imported export.
+    const known = complete([[BODY, [{ name: "esf_Body", slots: 2 }]], [HEAD, [{ name: "esf_Head" }]], [HAIR, [{ name: "esf_Hair" }, { name: "esf_HairFront" }]]]);
+    assert.equal(known.slots.length, 5);
+    assert.deepEqual(known.later(3), ["esf_Hair", "esf_HairFront"]);
+    assert.deepEqual(known.later(5), []);
+    assert.deepEqual(known.later(1), [], "not in the middle of a material");
+    const unknown = complete([[BODY, [{ name: "esf_Body" }]], [HEAD, [{ name: "esf_Head" }]], [HAIR, [{ name: "esf_Hair" }, { name: "esf_HairFront" }, { name: "esf_Other" }]]]);
+    assert.deepEqual(unknown.later(2), []);
 });
