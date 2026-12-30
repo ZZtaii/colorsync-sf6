@@ -1750,6 +1750,11 @@ function repairCmdMaterialParts(cmd) {
  */
 function cmdExportBuffer(cmd) {
     if (cmd.unrepairedBuffer && diffBuffers(cmd.semanticBaselineBuffer, cmd.workingBuffer).length === 0) return cmd.unrepairedBuffer;
+    return cmdBufferWithHighlights(cmd);
+}
+
+/** The working bytes with highlights matched to edited hair colors: what an export writes and the 3D preview shows. */
+function cmdBufferWithHighlights(cmd) {
     if (!state.hairHighlights.size) return cmd.workingBuffer;
     const parsedInstances = cmd.instanceParse.parsedInstances;
     return matchHairHighlights({
@@ -10003,7 +10008,7 @@ const materialPreviewPanel = createMaterialPreviewPanel(document.querySelector("
 
 function publishMaterialPreview() {
     browserPreviewPanel.setAssets(state.importedMod?.entries ?? null);
-    const next = buildMaterialPreviewState(state);
+    const next = buildMaterialPreviewState(state, { hairBuffer: cmdBufferWithHighlights });
     const fingerprint = JSON.stringify(next);
     if (fingerprint === previewFingerprint) return previewSnapshot;
     previewFingerprint = fingerprint;

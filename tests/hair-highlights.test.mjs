@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { colorLuminance, hairHighlightSources, hairHighlightsFor, matchHairHighlights, readHairHighlights } from "../lib/hair-highlights.js";
+import { colorLuminance, hairHighlightSources, hairHighlightsFor, matchHairHighlights, readHairHighlights, readHairSettings } from "../lib/hair-highlights.js";
 
 const HAIR = 2;
 // Shaped like Mai C1: faint highlights on dark hair, stronger ones on light hair.
@@ -101,4 +101,22 @@ test("the bundled registries carry highlight data for hair", async () => {
     const hair = registry.costumes["000"].flatMap(file => file.m).find(material => material.n === "esf_Hair_Base");
     assert.equal(hair.h.d.length, 3);
     assert.ok(hair.h.s.length >= 2);
+});
+
+test("the preview reads only the hair settings a CMD switches on, as linear material values", () => {
+    const enable = { Enable: { absoluteOffset: 0 } }, off = { Enable: { absoluteOffset: 1 } };
+    const parsedInstances = [
+        {}, { fields: { Hair: { instanceId: 2 } } },
+        { fields: { SpecularIntensity: { instanceId: 3 }, PrimalySpecularColor: { instanceId: 4 }, SecondarySpecularColor: { instanceId: 5 }, PrimalyColorOffset: { instanceId: 6 } } },
+        { fields: { ...enable, _Value: { absoluteOffset: 4 } } }, { fields: { ...enable, Value: { absoluteOffset: 8 } } }, { fields: { ...off, Value: { absoluteOffset: 8 } } },
+        { fields: { ...enable, _ValueX: { absoluteOffset: 4 }, _ValueY: { absoluteOffset: 12 }, _ValueZ: { absoluteOffset: 12 }, _ValueW: { absoluteOffset: 12 } } },
+    ];
+    const buffer = new ArrayBuffer(16), view = new DataView(buffer);
+    view.setUint8(0, 1); view.setFloat32(4, 0.25, true); new Uint8Array(buffer).set([255, 188, 0, 255], 8);
+    const settings = readHairSettings(buffer, parsedInstances, { bodyInstanceId: 1 });
+    assert.deepEqual(Object.keys(settings).sort(), ["CustomColor_PrimalyColorOffset", "PrimalySpecularColor", "SpecularIntensity"]);
+    assert.deepEqual(settings.SpecularIntensity, [0.25]);
+    near(settings.PrimalySpecularColor[0], 1, 1e-6); near(settings.PrimalySpecularColor[1], 0.503, 0.002); assert.equal(settings.PrimalySpecularColor[2], 0);
+    assert.deepEqual(settings.CustomColor_PrimalyColorOffset, [0.25, 0, 0]);
+    assert.equal(readHairSettings(buffer, parsedInstances, { bodyInstanceId: 9 }), null);
 });
