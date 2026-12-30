@@ -7,6 +7,8 @@ import { parseMdfMaterialNames } from "../lib/mdf-materials.js";
 import { discoverMaterialDefaultTargets, writeMaterialDefaultColor } from "../lib/material-default-edits.js";
 import { makeMdf } from "./fixtures/mdf.mjs";
 import { mergeMdfColorMaterials } from "../lib/default-mdf-materials.js";
+import { expectedMaterialParts, planMaterialPartRepair } from "../lib/material-parts.js";
+import { hairHighlightSources } from "../lib/hair-highlights.js";
 import * as surfaceLib from "../lib/sf6-surface.js";
 
 // Exercise the app's actual routing and mutation functions without its DOM or
@@ -20,7 +22,7 @@ const names = [
     "getMaterial", "getColorSlot", "setCmdColorSlot", "isStandardDefaultPalette",
     "preservesDefaultCmdStructure", "rawSlotEnabled", "buildPaletteDuplicatePlan", "rgbaAtOffset",
     "refreshDiscoveredCustomMaterials", "discoverMdfColorMaterials", "attachMdfFallbackColorsToCmdEntries",
-    "applyCustomMappingsToCmdEntry",
+    "applyCustomMappingsToCmdEntry", "repairCmdMaterialParts",
 ];
 const functions = names.map(name => {
     let start = app.indexOf(`function ${name}(`);
@@ -60,12 +62,15 @@ function fixture({ entries = null, palette = 1, variant = "standard", duplicateB
     const state = {
         cmdEntries: [cmd], materialDefaultTargets: [], materialDefaultBuffers: new Map(),
         customMdfMaterials: [], customMaterialMappings: [],
+        expectedMaterialParts: { materials: [], coveredParts: new Set() },
         importedMod: entries ? { entries, selectedRoot: "" } : null,
     };
     const preparation = [];
     const api = runInNewContext(`${functions}\n({${names.join(",")}})`, {
         ...surfaceLib, state, cmdColorSlots, parseMdfMaterialNames, discoverMaterialDefaultTargets, writeMaterialDefaultColor,
         mergeMdfColorMaterials, loadDefaultMdfColorMaterials: loadDefaults,
+        loadDefaultMdfFiles: async () => [], expectedMaterialParts, planMaterialPartRepair, hairHighlightSources,
+        updateExportButtons: () => {},
         setColorEditorPreparing: value => preparation.push(value),
         renderColorClusters: () => {}, renderSyncPanels: () => {},
         zipEntryBaseName: path => path.split("/").at(-1),

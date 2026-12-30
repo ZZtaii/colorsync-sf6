@@ -10,7 +10,7 @@
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="SF6 CMD Color Sync">
     <meta property="og:title" content="SF6 CMD Color Sync Changelog">
-    <meta property="og:description" content="Lily, Ed and E. Honda Outfit 4 support in v1.5.2 and earlier releases.">
+    <meta property="og:description" content="Hair colors that never changed in game are fixed in v1.5.3, plus earlier releases.">
     <meta property="og:url" content="https://colorsync-sf6.pages.dev/changelog/">
     <meta name="twitter:card" content="summary">
     <title>Changelog | SF6 CMD Color Sync</title>
@@ -87,8 +87,19 @@
             <div class="hero-copy"><div class="eyebrow">Release history</div><h1>Changelog</h1><p class="lead">What shipped with SF6 CMD Color Sync and what is planned next.</p></div>
         </section>
 
+        <section class="release" id="v1-5-3">
+            <div class="release-head"><div><div class="eyebrow">Latest release · December 31, 2026</div><div class="version"><h2>v1.5.3</h2><span class="status shipped">Released</span></div><p class="release-intro">Fix hair and other colors that never changed in game on some costume colors.</p></div></div>
+            <div class="feature-grid" style="margin-top:24px">
+                <article class="feature"><div class="feature-mark">HAIR</div><h3>Reach every hair color</h3><p>Some of the game's own color files list hair under the wrong part of the model, like C. Viper Outfit 1 Color 1, so the game ignored edits to it. Color Sync now puts each material under the part that uses it.</p></article>
+                <article class="feature"><div class="feature-mark">NEW</div><h3>Edit materials a color leaves out</h3><p>Other color files leave materials out, like all of Ingrid's hair in Outfit 2 Color 2. They now appear as inactive slots and look the same in game until you edit them.</p></article>
+                <article class="feature"><div class="feature-mark">MOD</div><h3>Custom hair and head materials</h3><p>Materials added for a mod's custom hair or head now go under that part instead of the body.</p></article>
+                <article class="feature"><div class="feature-mark">GLOW</div><h3>Highlights follow the hair color</h3><p>Bright colors on black hair, like Mai Outfit 1, no longer keep the faint highlights made for black. When you change a hair color, its highlights are matched for you in the exported file.</p></article>
+            </div>
+            <p class="note">To fix a mod you already made, load it here, check its hair colors, and export it again.</p>
+        </section>
+
         <section class="release" id="v1-5-2">
-            <div class="release-head"><div><div class="eyebrow">Latest release · December 17, 2026</div><div class="version"><h2>v1.5.2</h2><span class="status shipped">Released</span></div><p class="release-intro">Support the new Lily, Ed, and E. Honda Outfit 4 costumes.</p></div></div>
+            <div class="release-head"><div><div class="eyebrow">Previous release · December 17, 2026</div><div class="version"><h2>v1.5.2</h2><span class="status shipped">Released</span></div><p class="release-intro">Support the new Lily, Ed, and E. Honda Outfit 4 costumes.</p></div></div>
             <div class="feature-grid" style="margin-top:24px">
                 <article class="feature"><div class="feature-mark">NEW</div><h3>Lily, Ed, and E. Honda Outfit 4</h3><p>Stock material defaults for the three new costumes are bundled, so inactive slots show their real default colors.</p></article>
             </div>
