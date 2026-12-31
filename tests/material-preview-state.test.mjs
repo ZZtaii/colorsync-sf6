@@ -126,3 +126,44 @@ test('slot Roughness and Metalness that are on are sent to the preview',()=>{
     slot.surfaceDefaultTargets={metalness:[{customizeScalars:[{key:'metalness',index:0,value:-.5}]}]};
     assert.deepEqual(buildMaterialPreviewState(state).materials[0].scalarParameters.at(-1),{name:'CustomizeMetal_0',values:[-.5],enabled:true,source:'mod-mdf'});
 });
+test('an inactive slot shows the Default file color where that file lists it', () => {
+    const { state, slot } = fixture(false), neutral = [128/255, 128/255, 128/255, 1], navy = [25, 29, 51];
+    slot.defaultFileRgb = navy;
+    // Over a neutral or colored stock default, and over the color stored on the slot itself.
+    for (const stock of [neutral, [1, 0, 0, 1]]) {
+        slot.mdfFallbackLinearRgba = stock; slot.mdfFallbackPath = 'stock';
+        assert.deepEqual(parameter(state).values, cmdRgbaToLinearFloatRgba([...navy, 255]));
+        assert.equal(parameter(state).source, 'cmd-default');
+    }
+    // Neutral in the Default file is a real answer: a red test value in the material file does not show.
+    slot.defaultFileRgb = [187, 187, 187];
+    assert.deepEqual(parameter(state).values, cmdRgbaToLinearFloatRgba([187, 187, 187, 255]));
+    // #808080 means never set: the stored color applies as before.
+    slot.defaultFileRgb = [128, 128, 128];
+    assert.deepEqual(parameter(state).values, cmdRgbaToLinearFloatRgba([128, 64, 32, 200]));
+    // A stock material the Default file does not reach shows its material file, not the stored color (Manon Outfit 3 eyes).
+    slot.defaultFileRgb = null;
+    assert.equal(parameter(state).source, 'stock-mdf');
+    // A material without any material file data still shows a listed color.
+    delete slot.mdfFallbackLinearRgba; delete slot.defaultFileRgb; assert.equal(parameter(state).source, 'unresolved');
+    slot.defaultFileRgb = navy; assert.deepEqual(parameter(state).values, cmdRgbaToLinearFloatRgba([...navy, 255]));
+    // The chosen color's own enabled slot always wins.
+    slot.defaultFileRgb = navy; slot.enabled = true;
+    assert.equal(parameter(state).source, 'cmd');
+});
+test('a mod material default wins over the Default file only where it was changed', () => {
+    const { state, slot } = fixture(false), red = [1, 0, 0, 1], green = [0, .6, 0, 1], neutral = [128/255, 128/255, 128/255, 1];
+    slot.defaultFileRgb = [25, 29, 51]; slot.stockDefaultLinearRgba = red;
+    slot.mdfFallbackPath = 'mod.mdf2.40'; slot.mdfFallbackLinearRgba = red;
+    const load = values => state.materialDefaultBuffers.set(slot.mdfFallbackPath, { originalMaterials: [{ name: 'cloth', customizeColors: [{ index: 0, linearRgba: values }] }] });
+    load(red); assert.equal(parameter(state).source, 'cmd-default', 'the stock value carried over');
+    // Edited here, even to neutral: the edit shows, and "before" is what the slot showed until then.
+    for (const edit of [green, neutral]) {
+        slot.mdfFallbackLinearRgba = edit;
+        const p = parameter(state);
+        assert.equal(p.source, 'mod-mdf'); assert.deepEqual(p.values, edit);
+        assert.deepEqual(p.baselineValues, cmdRgbaToLinearFloatRgba([25, 29, 51, 255]));
+    }
+    load(green); slot.mdfFallbackLinearRgba = green;
+    assert.equal(parameter(state).source, 'mod-mdf', 'the mod author changed it');
+});
