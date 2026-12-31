@@ -29,7 +29,7 @@
 // See AGENTS.md for product rules and architecture notes.
 // ============================================================
 
-import { buildMaterialPreviewState, previewMaterialId, resolvePreviewCommand, storedDefaultBytes } from "./lib/material-preview-state.js";
+import { buildMaterialPreviewState, previewMaterialId, inactiveSlotBytes, resolvePreviewCommand } from "./lib/material-preview-state.js";
 import { createBrowserPreviewPanel } from "./lib/browser-preview-panel.js";
 import { createReasyPreviewPanel } from "./lib/reasy-preview-panel.js";
 import { createMaterialPreviewPanel } from "./lib/material-preview-panel.js";
@@ -66,10 +66,12 @@ import { parseMdfMaterialNames } from "./lib/mdf-materials.js";
 import { discoverMaterialDefaultTargets, writeMaterialDefaultColor, writeMaterialDefaultLinearColor, writeMaterialDefaultScalar } from "./lib/material-default-edits.js";
 import {
     loadDefaultMdfColorMaterials,
+    loadDefaultFileColors,
     loadDefaultMdfFiles,
     mergeMdfColorMaterials,
 } from "./lib/default-mdf-materials.js";
 import { clusterPartTypes, expectedMaterialParts, planMaterialPartRepair } from "./lib/material-parts.js";
+import { attachDefaultFileColors, defaultFileColorsFromClusters, modDefaultFilePath, stockMaterialColors } from "./lib/default-file-colors.js";
 import { hairHighlightSources, matchHairHighlights } from "./lib/hair-highlights.js";
 import {
     addCustomMaterialCluster,
@@ -226,6 +228,9 @@ const state = {
     expectedMaterialParts: expectedMaterialParts(),
     // Highlight data of the costume's hair materials (lib/hair-highlights.js).
     hairHighlights: new Map(),
+    // What slots a color leaves off show in game (lib/default-file-colors.js).
+    defaultFileColors: null,
+    stockMaterialColors: null,
     customMaterialMappings: [],
     materialDefaultTargets: [],
     materialDefaultBuffers: new Map(),
@@ -1750,6 +1755,11 @@ function repairCmdMaterialParts(cmd) {
  */
 function cmdExportBuffer(cmd) {
     if (cmd.unrepairedBuffer && diffBuffers(cmd.semanticBaselineBuffer, cmd.workingBuffer).length === 0) return cmd.unrepairedBuffer;
+    return cmdBufferWithHighlights(cmd);
+}
+
+/** The working bytes with highlights matched to edited hair colors: what an export writes and the 3D preview shows. */
+function cmdBufferWithHighlights(cmd) {
     if (!state.hairHighlights.size) return cmd.workingBuffer;
     const parsedInstances = cmd.instanceParse.parsedInstances;
     return matchHairHighlights({
@@ -1782,10 +1792,12 @@ async function refreshDiscoveredCustomMaterials() {
         );
         let defaultMaterials = [];
         let stockFiles = [];
+        let defaultFileColors = null;
         let fallbackWarning = "";
         try {
             defaultMaterials = await loadDefaultMdfColorMaterials(target);
             stockFiles = await loadDefaultMdfFiles(target);
+            defaultFileColors = await loadDefaultFileColors(target);
         } catch (error) {
             if (!refreshIsCurrent()) return null;
             console.warn("Could not load bundled default MDF materials:", error);
@@ -1828,6 +1840,8 @@ async function refreshDiscoveredCustomMaterials() {
             stockFiles,
             costumeFolder: target?.costumeFolder,
         });
+        state.defaultFileColors = modDefaultFileColors(target) ?? defaultFileColors;
+        state.stockMaterialColors = stockMaterialColors(stockFiles, target?.costumeFolder);
         state.hairHighlights = hairHighlightSources({
             modMaterials: state.materialDefaultTargets,
             stockFiles,
@@ -1849,7 +1863,26 @@ async function refreshDiscoveredCustomMaterials() {
     }
 }
 
+/** Colors of the Default file the mod itself brings along, or null. */
+function modDefaultFileColors(target) {
+    const { entries, cmdPaths } = state.importedMod ?? {};
+    // Only the preview needs these colors, so a problem here must never stop a mod from loading.
+    try {
+        const path = entries && target ? modDefaultFilePath(entries, Object.values(cmdPaths ?? {}), target) : null;
+        if (!path) return null;
+        const bytes = entries[path];
+        const parsed = inspectCmdBuffer(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+        return defaultFileColorsFromClusters(parsed.colorClusters, clusterPartTypes(parsed.instanceParse.parsedInstances));
+    } catch (error) {
+        console.warn("Could not read the mod's Default file:", error);
+        return null;
+    }
+}
+
 function attachMdfFallbackColorsToCmdEntries() {
+    for (const cmd of state.cmdEntries) {
+        attachDefaultFileColors(cmd.colorClusters, clusterPartTypes(cmd.instanceParse?.parsedInstances), state.defaultFileColors, state.stockMaterialColors);
+    }
     const materials = new Map(state.customMdfMaterials.map(material => [material.name, material]));
     for (const cmd of state.cmdEntries) {
         const occurrences = new Map();
@@ -2216,6 +2249,8 @@ function resetLoadedCmdState() {
     state.customMdfMaterials = [];
     state.expectedMaterialParts = expectedMaterialParts();
     state.hairHighlights = new Map();
+    state.defaultFileColors = null;
+    state.stockMaterialColors = null;
     state.customMaterialMappings = [];
     state.materialDefaultTargets = [];
     state.materialDefaultBuffers.clear();
@@ -6608,6 +6643,8 @@ async function unloadCmd(index) {
         state.customMdfMaterials = [];
         state.expectedMaterialParts = expectedMaterialParts();
         state.hairHighlights = new Map();
+        state.defaultFileColors = null;
+        state.stockMaterialColors = null;
         state.customMaterialMappings = [];
         state.materialDefaultTargets = [];
         state.materialDefaultBuffers.clear();
@@ -9926,8 +9963,8 @@ const browserPreviewPanel = createBrowserPreviewPanel(document.querySelector("#b
         const cluster = cmd?.colorClusters?.find(c => previewMaterialId(cmd, c) === materialId);
         const color = cluster?.colors?.find(c => c.index === slotIndex);
         if (!color || !isSlotEditable(color)) return false;
-        // Start from the color the preview shows for this slot (see storedDefaultBytes).
-        const rgba = storedDefaultBytes(color, { modMaterial: state.materialDefaultBuffers.has(color.mdfFallbackPath) })
+        // Start from the color the preview shows for this slot (see inactiveSlotBytes).
+        const rgba = inactiveSlotBytes(color, state)
             ?? slotRgba(color) ?? [0, 0, 0, 255];
         const offset = color.color?.absoluteOffset;
         const baseline = cmd.semanticBaselineBuffer ?? cmd.originalBuffer;
@@ -10003,7 +10040,7 @@ const materialPreviewPanel = createMaterialPreviewPanel(document.querySelector("
 
 function publishMaterialPreview() {
     browserPreviewPanel.setAssets(state.importedMod?.entries ?? null);
-    const next = buildMaterialPreviewState(state);
+    const next = buildMaterialPreviewState(state, { hairBuffer: cmdBufferWithHighlights });
     const fingerprint = JSON.stringify(next);
     if (fingerprint === previewFingerprint) return previewSnapshot;
     previewFingerprint = fingerprint;

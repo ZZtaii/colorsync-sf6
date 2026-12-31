@@ -179,7 +179,7 @@ test("an entry is only moved out of a part that is known not to use it", () => {
 
 // The app's own functions, without its DOM (see cmd-edit-routing.test.mjs).
 const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
-const names = ["repairCmdMaterialParts", "cmdExportBuffer", "isUnrepairedLayout", "diffBuffers", "isStandardDefaultPalette", "preservesDefaultCmdStructure",
+const names = ["repairCmdMaterialParts", "cmdExportBuffer", "cmdBufferWithHighlights", "isUnrepairedLayout", "diffBuffers", "isStandardDefaultPalette", "preservesDefaultCmdStructure",
     "applyCustomMappingsToCmdEntry", "customMaterialInitialSlots", "customMaterialPaletteSlots", "customMaterialMdfDefaultSlots", "slotsListedLater", "editableColorStateSlots"];
 const functions = names.map(name => {
     const start = app.indexOf(`function ${name}(`);

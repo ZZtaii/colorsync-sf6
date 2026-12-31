@@ -96,7 +96,7 @@ test('gatherer fetches stock parts and only the textures the preview reads, and 
     const { makeMdfWithTextures } = await import('./fixtures/mdf-textures.mjs');
     const root = 'natives/stm/product/model/esf/esf009/003';
     const stockMdf = makeMdfWithTextures('esf_Head00', [['BaseDielectricMap', 'Product/Model/esf/esf009/003/00/head_ALBD.tex'], ['NormalRoughnessCavityMap', 'Product/Model/esf/esf009/003/00/head_NRRC.tex'], ['CustomizeColor_Mask', 'Product/MasterMaterial/texture/Null_RGBA_255_0_0_0.tex']]);
-    const modMdf = makeMdfWithTextures('esf_Body00', [['BaseDielectricMap', 'Product/Model/esf/esf009/003/01/mod_ALBD.tex'], ['CustomizeColor_Mask', 'Product/Model/esf/esf009/001/01/shared_CMASK.tex'], ['AlphaTranslucentOcclusionSSSMap', 'Product/Model/esf/esf009/003/01/gone_ATOS.tex']]);
+    const modMdf = makeMdfWithTextures('esf_Body00', [['BaseDielectricMap', 'Product/Model/esf/esf009/003/01/mod_ALBD.tex'], ['CustomizeColor_Mask', 'Product/Model/esf/esf009/001/01/shared_CMASK.tex'], ['AlphaTranslucentOcclusionSSSMap', 'Product/Model/esf/esf009/003/01/gone_ATOS.tex'], ['NormalRoughnessCavityMap', 'Product/Model/esf/esf009/003/01/gone_NRRC.tex'], ['Cloth_DetailMap', 'Product/Model/esf/esf009/003/01/weave.tex']]);
     const game = {
         [`${root}/00/esf009_003_00.mesh.230110883`]: noise(40, 1), [`${root}/00/esf009_003_00_v00.mdf2.31`]: stockMdf,
         [`${root}/01/esf009_003_01.mesh.230110883`]: noise(40, 2), [`${root}/01/esf009_003_01_v00.mdf2.31`]: noise(10, 5),
@@ -104,6 +104,7 @@ test('gatherer fetches stock parts and only the textures the preview reads, and 
         'natives/stm/product/model/esf/esf009/003/00/head_nrrc.tex.241101895': noise(30, 4),
         'natives/stm/product/model/esf/esf009/001/01/shared_cmask.tex.143230113': noise(30, 6),
         'natives/stm/product/model/esf/esf009/003/01/mod_albd.tex.241101895': noise(30, 7),
+        'natives/stm/product/model/esf/esf009/003/01/weave.tex.241101895': noise(30, 8),
     };
     const asked = [];
     const pak = { read: async path => { if (!(path.toLowerCase() in game)) return null; asked.push(path); return game[path.toLowerCase()]; } };
@@ -113,12 +114,13 @@ test('gatherer fetches stock parts and only the textures the preview reads, and 
         'natives/stm/product/model/esf/esf009/001/01/shared_cmask.tex.143230113',
         `${root}/00/esf009_003_00.mesh.230110883`, `${root}/00/esf009_003_00_v00.mdf2.31`,
         'natives/stm/product/model/esf/esf009/003/00/head_albd.tex.241101895',
+        'natives/stm/product/model/esf/esf009/003/00/head_nrrc.tex.241101895',
     ].sort());
     assert.deepEqual(result.parts.map(p => `${p.folder}:${p.source}`), ['00:game', '01:mod']);
-    assert.equal(result.textures, 2);
-    assert.deepEqual(result.missing, ['natives/stm/product/model/esf/esf009/003/01/gone_atos.tex']);
-    assert.ok(!asked.some(path => /nrrc|null_rgba|esf009_003_01\.mesh|mod_albd/.test(path)), 'normal maps, placeholders and mod-provided files are never read from the game');
-    assert.ok(PREVIEW_TEXTURE_SLOTS.has('CustomizeColor_Mask2') && !PREVIEW_TEXTURE_SLOTS.has('NormalRoughnessCavityMap'));
+    assert.equal(result.textures, 3);
+    assert.deepEqual(result.missing, ['natives/stm/product/model/esf/esf009/003/01/gone_atos.tex'], 'an absent surface map is optional');
+    assert.ok(!asked.some(path => /weave|null_rgba|esf009_003_01\.mesh|mod_albd/.test(path)), 'detail maps, placeholders and mod-provided files are never read from the game');
+    assert.ok(PREVIEW_TEXTURE_SLOTS.has('CustomizeColor_Mask2') && PREVIEW_TEXTURE_SLOTS.has('NormalRoughnessCavityMap'));
 });
 
 /** In-memory stand-in for the browser's folder handles. tree: { name: Uint8Array | subtree } */

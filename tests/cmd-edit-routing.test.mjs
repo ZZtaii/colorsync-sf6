@@ -7,8 +7,9 @@ import { parseMdfMaterialNames } from "../lib/mdf-materials.js";
 import { discoverMaterialDefaultTargets, writeMaterialDefaultColor } from "../lib/material-default-edits.js";
 import { makeMdf } from "./fixtures/mdf.mjs";
 import { mergeMdfColorMaterials } from "../lib/default-mdf-materials.js";
-import { expectedMaterialParts, planMaterialPartRepair } from "../lib/material-parts.js";
+import { clusterPartTypes, expectedMaterialParts, planMaterialPartRepair } from "../lib/material-parts.js";
 import { hairHighlightSources } from "../lib/hair-highlights.js";
+import { attachDefaultFileColors, defaultFileColorsFromClusters, modDefaultFilePath, stockMaterialColors } from "../lib/default-file-colors.js";
 import * as surfaceLib from "../lib/sf6-surface.js";
 
 // Exercise the app's actual routing and mutation functions without its DOM or
@@ -21,7 +22,7 @@ const names = [
     "updateColorModelAtOffset", "forceEnableSlot", "rgbaToHexString", "clampByte", "rgbaEquals",
     "getMaterial", "getColorSlot", "setCmdColorSlot", "isStandardDefaultPalette",
     "preservesDefaultCmdStructure", "rawSlotEnabled", "buildPaletteDuplicatePlan", "rgbaAtOffset",
-    "refreshDiscoveredCustomMaterials", "discoverMdfColorMaterials", "attachMdfFallbackColorsToCmdEntries",
+    "refreshDiscoveredCustomMaterials", "discoverMdfColorMaterials", "attachMdfFallbackColorsToCmdEntries", "modDefaultFileColors",
     "applyCustomMappingsToCmdEntry", "repairCmdMaterialParts",
 ];
 const functions = names.map(name => {
@@ -69,7 +70,7 @@ function fixture({ entries = null, palette = 1, variant = "standard", duplicateB
     const api = runInNewContext(`${functions}\n({${names.join(",")}})`, {
         ...surfaceLib, state, cmdColorSlots, parseMdfMaterialNames, discoverMaterialDefaultTargets, writeMaterialDefaultColor,
         mergeMdfColorMaterials, loadDefaultMdfColorMaterials: loadDefaults,
-        loadDefaultMdfFiles: async () => [], expectedMaterialParts, planMaterialPartRepair, hairHighlightSources,
+        loadDefaultMdfFiles: async () => [], loadDefaultFileColors: async () => null, attachDefaultFileColors, defaultFileColorsFromClusters, modDefaultFilePath, stockMaterialColors, clusterPartTypes, expectedMaterialParts, planMaterialPartRepair, hairHighlightSources,
         updateExportButtons: () => {},
         setColorEditorPreparing: value => preparation.push(value),
         renderColorClusters: () => {}, renderSyncPanels: () => {},
@@ -160,6 +161,17 @@ test("actual MDF routes are ready before a delayed bundled-default lookup comple
     await refreshing;
     assert.deepEqual(preparation, [true, false]);
     assert.deepEqual(cmd.workingBuffer, cmd.originalBuffer);
+});
+
+test("colors added from SF6 Colors.zip, or an unreadable Default file, never stop the mod from loading", async () => {
+    const folder = "natives/STM/Product/Model/esf/esf900/001/";
+    for (const extra of [{}, { [`${folder}esf900_001_cmd_000.user.2`]: new Uint8Array(8) }]) {
+        const { api, state, preparation } = fixture({ entries: { ...materialEntries(), ...extra } });
+        state.importedMod.cmdPaths = { one: `${folder}esf900_001_cmd_001.user.2`, two: [`${folder}esf900_001_cmd_002.user.2`] };
+        await api.refreshDiscoveredCustomMaterials();
+        assert.deepEqual(preparation, [true, false]);
+        assert.equal(state.defaultFileColors, null);
+    }
 });
 
 test("missing, ambiguous and unsupported actual mod targets remain read only", () => {
