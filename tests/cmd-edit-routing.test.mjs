@@ -163,6 +163,17 @@ test("actual MDF routes are ready before a delayed bundled-default lookup comple
     assert.deepEqual(cmd.workingBuffer, cmd.originalBuffer);
 });
 
+test("colors added from SF6 Colors.zip, or an unreadable Default file, never stop the mod from loading", async () => {
+    const folder = "natives/STM/Product/Model/esf/esf900/001/";
+    for (const extra of [{}, { [`${folder}esf900_001_cmd_000.user.2`]: new Uint8Array(8) }]) {
+        const { api, state, preparation } = fixture({ entries: { ...materialEntries(), ...extra } });
+        state.importedMod.cmdPaths = { one: `${folder}esf900_001_cmd_001.user.2`, two: [`${folder}esf900_001_cmd_002.user.2`] };
+        await api.refreshDiscoveredCustomMaterials();
+        assert.deepEqual(preparation, [true, false]);
+        assert.equal(state.defaultFileColors, null);
+    }
+});
+
 test("missing, ambiguous and unsupported actual mod targets remain read only", () => {
     for (const options of [
         { entries: materialEntries([{ name: "Custom_Body", colors: [{ index: 0, values: [1, 1, 1, 1] }] }]) },

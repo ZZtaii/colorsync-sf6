@@ -1866,9 +1866,10 @@ async function refreshDiscoveredCustomMaterials() {
 /** Colors of the Default file the mod itself brings along, or null. */
 function modDefaultFileColors(target) {
     const { entries, cmdPaths } = state.importedMod ?? {};
-    const path = entries && target ? modDefaultFilePath(entries, Object.values(cmdPaths ?? {}), target) : null;
-    if (!path) return null;
+    // Only the preview needs these colors, so a problem here must never stop a mod from loading.
     try {
+        const path = entries && target ? modDefaultFilePath(entries, Object.values(cmdPaths ?? {}), target) : null;
+        if (!path) return null;
         const bytes = entries[path];
         const parsed = inspectCmdBuffer(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
         return defaultFileColorsFromClusters(parsed.colorClusters, clusterPartTypes(parsed.instanceParse.parsedInstances));

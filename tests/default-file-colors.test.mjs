@@ -37,6 +37,8 @@ test("a mod's own Default file is found beside its colors and read the same way"
     const entries = { "Mod/natives/x/esf009_001_cmd_000.user.2": 1, "Mod/natives/x/esf009_001_cmd_001.user.2": 1, "Other/esf009_001_cmd_000.user.2": 1 };
     const target = { esfId: "esf009", costumeFolder: "001" };
     assert.equal(modDefaultFilePath(entries, ["Mod/natives/x/esf009_001_cmd_001.user.2"], target), "Mod/natives/x/esf009_001_cmd_000.user.2");
+    // Colors added from SF6 Colors.zip have a list of paths, one per component of the mod.
+    assert.equal(modDefaultFilePath(entries, [["Mod/natives/x/esf009_001_cmd_002.user.2", "Third/esf009_001_cmd_002.user.2"]], target), "Mod/natives/x/esf009_001_cmd_000.user.2");
     assert.equal(modDefaultFilePath(entries, ["Third/esf009_001_cmd_001.user.2"], target), null);
     assert.equal(modDefaultFilePath(entries, ["Mod/natives/x/esf009_001_cmd_001.user.2"], { ...target, costumeFolder: "002" }), null);
     assert.deepEqual(defaultFileColorsFromClusters([cluster(1, "A", [[1, 2, 3]])], new Map([[1, 0]])).get("0|A"), [[[1, 2, 3]]]);

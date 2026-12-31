@@ -29,8 +29,9 @@ test('inactive unresolved CMD never masquerades as an effective color', () => {
     assert.deepEqual(p.cmdRgba, [128,64,32,200]);
 });
 test('stock default floats retain precision and active override takes precedence', () => {
-    const { state, slot } = fixture(false);
+    const { state, slot, cmd } = fixture(false);
     Object.assign(slot.color, { r: 128, g: 128, b: 128 }); // never-set placeholder: the material default applies
+    new Uint8Array(cmd.originalBuffer).set([128, 128, 128], 4);
     slot.mdfFallbackLinearRgba = [0.0123456789, 0.5, 0.9, 0.7]; slot.mdfFallbackPath = 'stock';
     assert.deepEqual(parameter(state).values, slot.mdfFallbackLinearRgba);
     assert.equal(parameter(state).source, 'stock-mdf');
@@ -147,9 +148,13 @@ test('an inactive slot shows the Default file color where that file lists it', (
     // A material without any material file data still shows a listed color.
     delete slot.mdfFallbackLinearRgba; delete slot.defaultFileRgb; assert.equal(parameter(state).source, 'unresolved');
     slot.defaultFileRgb = navy; assert.deepEqual(parameter(state).values, cmdRgbaToLinearFloatRgba([...navy, 255]));
-    // The chosen color's own enabled slot always wins.
-    slot.defaultFileRgb = navy; slot.enabled = true;
+    // The chosen color's own enabled slot always wins, and "before" stays what the slot showed while it was off.
+    slot.defaultFileRgb = navy; slot.enabled = true; slot.mdfFallbackLinearRgba = [1, 0, 0, 1];
+    Object.assign(slot.color, { r: 0, g: 255, b: 0 });
     assert.equal(parameter(state).source, 'cmd');
+    assert.deepEqual(parameter(state).baselineValues, cmdRgbaToLinearFloatRgba([...navy, 255]));
+    delete slot.defaultFileRgb;
+    assert.deepEqual(parameter(state).baselineValues, cmdRgbaToLinearFloatRgba([128, 64, 32, 200]));
 });
 test('a mod material default wins over the Default file only where it was changed', () => {
     const { state, slot } = fixture(false), red = [1, 0, 0, 1], green = [0, .6, 0, 1], neutral = [128/255, 128/255, 128/255, 1];
